@@ -143,7 +143,6 @@ class NomasLatentSession:
         return_trace=False,
         cache_segment=True,
         evict=False,
-        graph_predict=None,
     ):
         """Return [1,C,T,H,W] latent; optionally record every Euler step for parity.
 
@@ -229,10 +228,7 @@ class NomasLatentSession:
                 kwargs["_context"] = context
                 for index in range(self.steps):
                     timestep = (sigmas[index : index + 1] * 1000).to(p.device)
-                    if graph_predict is None:
-                        pred, _ = self.model.predict(latent, timestep, **kwargs)
-                    else:
-                        pred = graph_predict(latent, timestep, condition, context)
+                    pred, _ = self.model.predict(latent, timestep, **kwargs)
                     latent = (
                         latent.float()
                         + pred.float() * (sigmas[index + 1] - sigmas[index])

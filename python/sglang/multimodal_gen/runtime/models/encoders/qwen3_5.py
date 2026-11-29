@@ -277,15 +277,6 @@ class Qwen3_5TextModel(nn.Module):
         )
 
 
-# A full Qwen3_5ForConditionalGeneration checkpoint nests the text model under
-# "model." and also carries the vision tower, the MTP head and lm_head.
-_NON_TEXT_PREFIXES = ("visual.", "mtp.", "lm_head.")
-
-
-def _text_weight_name(name: str) -> str:
-    return name.removeprefix("model.")
-
-
 class Qwen3_5Model(TextEncoder):
     """Qwen3.5 text-only prefill for diffusion conditioning."""
 
@@ -307,7 +298,7 @@ class Qwen3_5Model(TextEncoder):
 
     @staticmethod
     def should_materialize_checkpoint_weight(name: str) -> bool:
-        return not _text_weight_name(name).startswith(_NON_TEXT_PREFIXES)
+        return not name.startswith("visual.")
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         params = dict(self.named_parameters())
@@ -315,7 +306,6 @@ class Qwen3_5Model(TextEncoder):
         for name, weight in weights:
             if not self.should_materialize_checkpoint_weight(name):
                 continue
-            name = _text_weight_name(name)
             if name not in params:
                 raise KeyError(name)
             loaded.add(load_stacked_weight(name, weight, params, ()))

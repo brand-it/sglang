@@ -921,6 +921,7 @@ class DeepseekV4HipRadixBackend(
         super().__init__()
         self.model_runner = model_runner
         self.device = torch.device(model_runner.device)
+        self.max_context_len = model_runner.model_config.context_len
         head_dim = model_runner.model_config.head_dim
         assert head_dim == 512, (
             "DSV4 MQA head_dim = qk_nope_head_dim(448) + qk_rope_head_dim(64) = 512"
@@ -939,7 +940,7 @@ class DeepseekV4HipRadixBackend(
         assert self.token_to_kv_pool.swa_page_size % SWA_WINDOW == 0
         self.hisparse_coordinator = model_runner.hisparse_coordinator
         self.req_to_token = model_runner.req_to_token_pool.req_to_token
-        self.max_kv_len = self.req_to_token_pool.row_width
+        self.MAX_SEQ_LEN_FOR_CAPTURE = self.req_to_token.shape[1]
 
         assert isinstance(self.token_to_kv_pool, DeepSeekV4TokenToKVPool)
         # index_topk and candidate_* are optional HF-config keys
@@ -1058,7 +1059,7 @@ class DeepseekV4HipRadixBackend(
 
             if aiter_has_fp4_rowgroup():
                 self._fp4_c4_rowgroup_columns = rowgroup_table_columns(
-                    self.max_kv_len, 4
+                    max(self.max_context_len, self.MAX_SEQ_LEN_FOR_CAPTURE), 4
                 )
                 logger.info(
                     "DSv4 C4 indexer: decode / target-verify on the row-group FP4 "
@@ -1330,7 +1331,7 @@ class DeepseekV4HipRadixBackend(
     ) -> Union[DSV4Metadata, DSV4RawVerifyMetadata]:
         # Only DSPARK's uniform draft block defers into the graph; EAGLE's fixed-tier
         # plan trips planner invariants. Graph path only: the upgrade sizes page_table
-        # by max_kv_len, wider than an eager caller's max_seq_len.
+        # by MAX_SEQ_LEN_FOR_CAPTURE, wider than an eager caller's max_seq_len.
         if (
             use_prefill_cuda_graph
             and self.is_dspark
@@ -1519,7 +1520,7 @@ class DeepseekV4HipRadixBackend(
             req_to_token=self.req_to_token,
             req_pool_indices_repeated=req_pool_indices_repeated,
             seq_lens_casual=seq_lens_casual,
-            max_seq_len=self.max_kv_len,
+            max_seq_len=self.MAX_SEQ_LEN_FOR_CAPTURE,
             out_loc=out_cache_loc,
             need_compress=need_compress,
             num_groups=bs,
@@ -1594,7 +1595,7 @@ class DeepseekV4HipRadixBackend(
             req_to_token=self.req_to_token,
             req_pool_indices_repeated=req_pool_indices,
             seq_lens_casual=seq_lens,
-            max_seq_len=self.max_kv_len,
+            max_seq_len=self.MAX_SEQ_LEN_FOR_CAPTURE,
             out_loc=out_cache_loc,
             need_compress=need_compress,
         )
@@ -1684,7 +1685,7 @@ class DeepseekV4HipRadixBackend(
             raw = self.forward_metadata
             # Graph path only: the page table is sized for the capture maximum.
             self.forward_metadata = self.init_forward_metadata_dspark_draft_block(
-                max_seq_len=self.max_kv_len,
+                max_seq_len=self.MAX_SEQ_LEN_FOR_CAPTURE,
                 req_pool_indices=raw.req_pool_indices,
                 seq_lens=raw.seq_lens,
                 out_cache_loc=raw.out_cache_loc,
@@ -1736,7 +1737,7 @@ class DeepseekV4HipRadixBackend(
             metadata.fp4_k_write_metadata = prepare_fp4_k_write_metadata(
                 metadata.c4_compress_metadata,
                 metadata.core_attn_metadata.c4_out_loc,
-                self.max_kv_len,
+                self.MAX_SEQ_LEN_FOR_CAPTURE,
             )
             metadata.fp4_q_positions = metadata.core_attn_metadata.positions.to(
                 torch.int64
@@ -1789,7 +1790,7 @@ class DeepseekV4HipRadixBackend(
                             StepMetadata.LOW_RATIO_DECODE_SCHEDULE,
                         )
                     },
-                    max_kv_len=self.max_kv_len,
+                    max_context_len=self.max_context_len,
                     num_requests=forward_batch.batch_size,
                     page8_ratios=self.token_to_kv_pool.low_ratio_index_k_page8_ratios(),
                 )
@@ -1891,7 +1892,7 @@ class DeepseekV4HipRadixBackend(
                         if metadata.late_layer_tail is not None
                         else _as_int_list(forward_batch.extend_seq_lens_cpu)
                     ),
-                    max_kv_len=self.max_kv_len,
+                    max_context_len=self.max_context_len,
                     page8_ratios=self.token_to_kv_pool.low_ratio_index_k_page8_ratios(),
                 )
             )
@@ -1977,7 +1978,7 @@ class DeepseekV4HipRadixBackend(
 
         seq_lens = seq_lens[:bs]
         req_pool_indices = req_pool_indices[:bs]
-        chosen_max_seq_len = self.max_kv_len
+        chosen_max_seq_len = self.MAX_SEQ_LEN_FOR_CAPTURE
         if seq_lens_cpu is not None:
             seq_lens_cpu = seq_lens_cpu[:bs]
             assert seq_lens_cpu.max().item() <= chosen_max_seq_len
@@ -2121,7 +2122,7 @@ class DeepseekV4HipRadixBackend(
                 getattr(
                     forward_batch.spec_info, "candidate_max_seq_len_upper_bound", None
                 )
-                or self.max_kv_len
+                or self.MAX_SEQ_LEN_FOR_CAPTURE
             )
 
         if forward_batch.forward_mode.is_decode_or_idle():
@@ -2397,7 +2398,7 @@ class DeepseekV4HipRadixBackend(
         if not self.low_ratios:
             self.forward_metadata = self._build_forward_metadata(
                 forward_batch,
-                max_seq_len_override=self.max_kv_len,
+                max_seq_len_override=self.MAX_SEQ_LEN_FOR_CAPTURE,
                 use_prefill_cuda_graph=True,
             )
             self.init_forward_metadata_in_graph(forward_batch)
@@ -2449,7 +2450,7 @@ class DeepseekV4HipRadixBackend(
             )
             replay_metadata = self._build_forward_metadata(
                 replay_batch,
-                max_seq_len_override=self.max_kv_len,
+                max_seq_len_override=self.MAX_SEQ_LEN_FOR_CAPTURE,
                 use_prefill_cuda_graph=True,
             )
             self.forward_metadata = replay_metadata
@@ -2485,7 +2486,7 @@ class DeepseekV4HipRadixBackend(
             is_draft_runner=self.is_draft_worker,
             skip_prefill=False,
             max_bs=max_bs,
-            max_kv_len=self.max_kv_len,
+            max_context_len=self.max_context_len,
             num_draft_tokens=self.speculative_num_draft_tokens,
             device=self.device,
             is_read=False,
@@ -2562,9 +2563,8 @@ class DeepseekV4HipRadixBackend(
 
         win = self.token_to_kv_pool.unified_swa_window
         ctx = min(
-            envs.SGLANG_DSV4_FP8_DECODE_SPLIT_CTX.get()
-            or self.model_runner.model_config.context_len,
-            self.model_runner.model_config.context_len,
+            envs.SGLANG_DSV4_FP8_DECODE_SPLIT_CTX.get() or self.max_context_len,
+            self.max_context_len,
         )
         # longest KV one decode row of each stream can see
         self._fp8_split_kv_hint = {

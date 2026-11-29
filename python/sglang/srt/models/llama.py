@@ -923,11 +923,7 @@ class LlamaForCausalLM(nn.Module):
 
 
 class Phi3ForCausalLM(LlamaForCausalLM):
-    # The checkpoint stores qkv_proj and gate_up_proj already fused.
-    packed_modules_mapping = {
-        "qkv_proj": ["qkv_proj"],
-        "gate_up_proj": ["gate_up_proj"],
-    }
+    pass
 
 
 class InternLM3ForCausalLM(LlamaForCausalLM):

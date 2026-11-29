@@ -880,7 +880,7 @@ class TreeComponent(ABC):
         *,
         swa_component: Optional[SWAComponent],
         write_backlog_cap: int,
-        context_length: int = 0,
+        max_context_len: int = 0,
         further_window_components: Sequence[SWAComponent] = (),
     ) -> BufferModePipeline:
         """Called on the FULL component to construct the buffer-mode pipeline."""
@@ -891,7 +891,7 @@ class TreeComponent(ABC):
             swa_component=swa_component,
             further_window_components=further_window_components,
             write_backlog_cap=write_backlog_cap,
-            context_length=context_length,
+            max_context_len=max_context_len,
         )
 
     def prepare_buffer_load_back(

@@ -346,12 +346,11 @@ class OpenAIServingDecisions(OpenAIServingBase):
                 )
         prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
         # Refuse here because --allow-auto-truncate would cut off the answer position.
-        max_req_input_len = self.tokenizer_manager.max_req_input_len
-        if len(prompt_ids) > max_req_input_len:
+        context_len = self.tokenizer_manager.context_len
+        if len(prompt_ids) + self.tokenizer_manager.num_reserved_tokens >= context_len:
             raise ValueError(
                 f"the prompt has {len(prompt_ids)} tokens, which does not fit "
-                f"the context length on this server (at most {max_req_input_len} "
-                "prompt tokens)"
+                f"the context length of {context_len} tokens"
             )
         label_ids = _encode_labels(
             tokenizer=tokenizer,

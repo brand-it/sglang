@@ -134,8 +134,6 @@ class ScenarioConfig:
     # rather than by the code under test. VRAM guards keep the profile
     # tolerance -- they are what such a case actually protects.
     timing_tolerance: float | None = None
-    # auto-placement can trade resident weights for faster requests on this GPU
-    min_free_vram_mb: dict[str, float] | None = None
 
     @classmethod
     def from_dict(cls, cfg: dict[str, Any]) -> ScenarioConfig:
@@ -143,9 +141,6 @@ class ScenarioConfig:
             value = cfg.get(name)
             return float(value) if value is not None else None
 
-        floors = cfg.get("min_free_vram_mb")
-        if isinstance(floors, (int, float)):
-            floors = dict.fromkeys(("load", "warmup", "serving"), float(floors))
         return cls(
             stages_ms=cfg["stages_ms"],
             denoise_step_ms={int(k): v for k, v in cfg["denoise_step_ms"].items()},
@@ -163,7 +158,6 @@ class ScenarioConfig:
             runtime_peak_host_anon_mb=optional_float("runtime_peak_host_anon_mb"),
             host_anon_tolerance=optional_float("host_anon_tolerance"),
             timing_tolerance=optional_float("timing_tolerance"),
-            min_free_vram_mb=floors,
         )
 
 
@@ -303,7 +297,7 @@ class DiffusionSamplingParams:
 
     # inputs and conditioning
     prompt: str | None = None  # text prompt for generation
-    image_path: Path | str | list[Path | str] | None = None  # local paths or URLs
+    image_path: Path | str | None = None  # input image/video for editing (Path or URL)
 
     # duration
     seconds: int = 1  # for video: duration in seconds
@@ -331,7 +325,6 @@ class DiffusionSamplingParams:
     # Additional request-level parameters (e.g. enable_teacache, enable_upscaling, …)
     # merged directly into the OpenAI extra_body dict.
     extras: dict = field(default_factory=dict)
-    expect_rgba_layers: bool = False
 
 
 @dataclass(frozen=True)
@@ -353,7 +346,6 @@ class DiffusionTestCase:
     run_models_api_check: bool = True
     expected_model_id: str | None = None
     run_t2v_input_reference_check: bool = True
-    min_input_first_frame_psnr: float | None = None
     run_lora_basic_api_check: bool = False
     run_lora_dynamic_load_check: bool = False
     run_lora_dynamic_switch_check: bool = False
@@ -636,14 +628,6 @@ class PerformanceSummary:
     avg_frame_time_ms: float | None = None
     denoising_stages: set[str] = field(default_factory=set)
     load_time_ms: float | None = None
-    min_free_vram_by_gpu_mb: dict[str, list[float]] = field(default_factory=dict)
-
-    @property
-    def min_free_vram_mb(self) -> dict[str, float]:
-        return {
-            phase: min(samples)
-            for phase, samples in self.min_free_vram_by_gpu_mb.items()
-        }
 
     @staticmethod
     def from_req_perf_record(
@@ -858,7 +842,6 @@ MULTI_FRAME_I2I_sampling_params = DiffusionSamplingParams(
     num_frames=4,
     direct_url_test=True,
     output_format="png",
-    expect_rgba_layers=True,
 )
 
 T2V_PROMPT = "A curious raccoon"
@@ -966,13 +949,6 @@ SANA_WM_TI2V_CI_sampling_params = DiffusionSamplingParams(
     output_size="384x640",
     num_frames=17,
     extras={"num_inference_steps": 12, "seed": 0, "guidance_scale": 4.5},
-)
-
-LINGBOT_VIDEO_TI2V_CI_sampling_params = replace(
-    LINGBOT_VIDEO_T2V_CI_sampling_params,
-    image_path="https://raw.githubusercontent.com/Robbyant/lingbot-video/dd5c231e793406c6a8893e9e4307008a9c2adfe4/assets/cases/ti2v/example_4/first_frame.png",
-    output_size="320x192",
-    direct_url_test=True,
 )
 
 LONGLIVE2_T2V_CI_sampling_params = replace(

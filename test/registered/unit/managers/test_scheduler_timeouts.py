@@ -297,8 +297,7 @@ class TestRunningTimeout(CustomTestCase):
         s.dllm_config = None
         s.grammar_manager = MagicMock()
         s.disagg_prefill_bootstrap_queue = SimpleNamespace(
-            queue=IndexedReqList(ListKind.PD_BOOTSTRAP),
-            room_waiters=IndexedReqList(ListKind.PD_ROOM_WAITERS),
+            queue=IndexedReqList(ListKind.PD_BOOTSTRAP)
         )
         with envs.SGLANG_REQ_RUNNING_TIMEOUT.override(1.0):
             aborts = s._poll_timeout_aborts()

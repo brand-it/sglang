@@ -67,11 +67,9 @@ patches:
   - target: sglang.srt.layers.attention.flashinfer_backend.FlashInferMultiStepDraftBackend.init_cuda_graph_state
     edits:
       - match: |
-          kv_indices_width = draft_kv_indices_buffer_width(
-              max_bs, self.topk, self.max_kv_len
-          )
+          (self.speculative_num_steps, max_bs * self.topk * self.max_context_len),
         replacement: |
-          kv_indices_width = max_bs * self.max_kv_len
+          (self.speculative_num_steps, max_bs * self.max_context_len),
 """
 
 
@@ -87,12 +85,12 @@ patches:
 
 _PR_REVERT_YAML_26972 = """
 patches:
-  - target: sglang.srt.mem_cache.allocation_sizing.get_req_to_token_row_width
+  - target: sglang.srt.mem_cache.allocation_sizing.get_req_to_token_extra_context_len
     edits:
       - match: |
-          return context_len + get_max_decode_ahead(get_alloc_page_size())
+          extra = max(extra, get_alloc_reserve_per_decode() + page_size - 1)
         replacement: |
-          return context_len + 4 + (max_speculative_num_draft_tokens() or 0)
+          pass
 """
 
 
@@ -101,11 +99,9 @@ patches:
   - target: sglang.srt.layers.attention.flashinfer_mla_backend.FlashInferMLAMultiStepDraftBackend.init_cuda_graph_state
     edits:
       - match: |
-          kv_indices_width = draft_kv_indices_buffer_width(
-              max_bs, self.topk, self.max_kv_len
-          )
+          (self.speculative_num_steps, max_bs * self.topk * self.max_context_len),
         replacement: |
-          kv_indices_width = max_bs * self.max_kv_len
+          (self.speculative_num_steps, max_bs * self.max_context_len),
 """
 
 

@@ -15,12 +15,14 @@
 
 import io
 import logging
-from typing import BinaryIO
 
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
+_INVALID_AUDIO_CONTAINER_MESSAGE = (
+    "Invalid input_audio: no decodable audio stream was found in the media container."
+)
 _AUDIO_CONTAINER_SIGNATURES = (
     ((4, b"ftyp"),),
     ((0, b"RIFF"), (8, b"AVI ")),
@@ -31,13 +33,8 @@ _AUDIO_CONTAINER_SIGNATURES = (
 )
 
 
-class AudioContainerDecodeError(ValueError):
-    """A public diagnostic that never contains codec output or media contents."""
-
-    def __init__(self):
-        super().__init__(
-            "Invalid input_audio: no decodable audio stream was found in the media container."
-        )
+class _AudioContainerDecodeError(ValueError):
+    pass
 
 
 def is_audio_container(data: bytes) -> bool:
@@ -60,33 +57,24 @@ def _append_resampled_frames(
 
 
 def decode_audio_container(
-    source: bytes | str | BinaryIO,
+    source: bytes | str,
     *,
     target_sr: int,
     mono: bool,
 ) -> np.ndarray:
     """Strictly decode the first audio stream from a supported container."""
     if not isinstance(target_sr, int) or target_sr <= 0:
-        raise AudioContainerDecodeError()
+        raise ValueError(_INVALID_AUDIO_CONTAINER_MESSAGE)
     if isinstance(source, bytes) and not source:
-        raise AudioContainerDecodeError()
-    if isinstance(source, str) and source.startswith(("http://", "https://")):
-        from sglang.srt.multimodal.media_io import (
-            download_remote_media,
-            media_url_timeout,
-        )
-
-        source = download_remote_media(source, timeout=media_url_timeout(5))
+        raise ValueError(_INVALID_AUDIO_CONTAINER_MESSAGE)
 
     try:
         import av
 
         input_source = io.BytesIO(source) if isinstance(source, bytes) else source
-        # Client bytes must not make a demuxer fetch the URLs a playlist names.
-        options = {} if isinstance(source, str) else {"protocol_whitelist": "data"}
-        with av.open(input_source, options=options) as container:
+        with av.open(input_source) as container:
             if not container.streams.audio:
-                raise AudioContainerDecodeError()
+                raise _AudioContainerDecodeError(_INVALID_AUDIO_CONTAINER_MESSAGE)
 
             audio_stream = container.streams.audio[0]
             if mono:
@@ -127,20 +115,20 @@ def decode_audio_container(
                     len(chunks),
                     first_decode_error,
                 )
-    except AudioContainerDecodeError:
+    except _AudioContainerDecodeError:
         raise
     except Exception as error:
-        raise AudioContainerDecodeError() from error
+        raise ValueError(_INVALID_AUDIO_CONTAINER_MESSAGE) from error
 
     if not chunks:
         if first_decode_error is not None:
-            raise AudioContainerDecodeError() from first_decode_error
-        raise AudioContainerDecodeError()
+            raise ValueError(_INVALID_AUDIO_CONTAINER_MESSAGE) from first_decode_error
+        raise ValueError(_INVALID_AUDIO_CONTAINER_MESSAGE)
 
     waveform = np.concatenate(chunks, axis=0)
     expected_ndim = 1 if mono else 2
     if waveform.ndim != expected_ndim or waveform.size == 0:
-        raise AudioContainerDecodeError()
+        raise ValueError(_INVALID_AUDIO_CONTAINER_MESSAGE)
     return np.ascontiguousarray(waveform, dtype=np.float32)
 
 

@@ -292,7 +292,7 @@ class BufferModePipeline:
         cache: UnifiedRadixCache,
         swa_component: Optional[SWAComponent],
         write_backlog_cap: int,
-        context_length: int = 0,
+        max_context_len: int = 0,
         *,
         further_window_components: Sequence[SWAComponent] = (),
     ):
@@ -320,16 +320,16 @@ class BufferModePipeline:
             0,
             min(
                 int(envs.SGLANG_HICACHE_BUFFER_ANCHOR_LOCK_CAP.get() * full_pool.size),
-                full_pool.size - context_length,
+                full_pool.size - max_context_len,
             ),
         )
         if self.anchor_lock_cap_tokens == 0:
             logger.warning(
                 "BufferModePipeline anchor_lock_cap_tokens=0 (pool=%d, "
-                "context_length=%d): every prefetch launches with its splice "
+                "max_context_len=%d): every prefetch launches with its splice "
                 "base unpinned. Shrink --context-length or grow the KV pool.",
                 full_pool.size,
-                context_length,
+                max_context_len,
             )
         else:
             logger.info(
@@ -538,10 +538,11 @@ class BufferModePipeline:
             state.parent_node_id, ()
         ):
             return True
-        # A head split off a node in flight has no in-flight entry of its own:
-        # its pages ride the original node's write.
-        if state.parent_last_hash is not None and self._pool_covered(
-            PoolName.KV, [state.parent_last_hash]
+        if (
+            state.parent_last_hash is not None
+            and self._cache.storage_existence_cache.pool(PoolName.KV).contains(
+                state.parent_last_hash
+            )
         ):
             return True
         return any(

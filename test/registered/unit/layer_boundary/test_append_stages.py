@@ -39,7 +39,6 @@ from sglang.srt.layers.layer_boundary.residual.stream import DeclaredSum
 from sglang.srt.layers.utils.layer_list import make_layers
 from sglang.srt.model_executor.forward_batch_info import PPProxyTensors
 from sglang.srt.model_executor.forward_mode import ForwardMode
-from sglang.srt.runtime_context import ForwardFlags
 from sglang.test.ci.ci_register import register_cpu_ci
 from sglang.test.communicator_patch import patch_communicator
 from sglang.test.test_utils import CustomTestCase
@@ -622,7 +621,7 @@ class TestValuesAcrossAPipelineCut(CustomTestCase):
                     enable_attn_tp_input_scattered=scattered,
                     pp_size=2,
                 ),
-                flags=ForwardFlags(),
+                flags=fixture.Flags(),
                 calls=[],
                 log=[],
                 dp=0,

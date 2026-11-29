@@ -5,7 +5,6 @@
 """
 
 import asyncio
-import json
 import os
 import subprocess
 import sys
@@ -141,10 +140,8 @@ class TestHealthWarmupGate(unittest.IsolatedAsyncioTestCase, CustomTestCase):
                                 self.assertTrue(aborted.is_set())
                                 self.assertIn("Scheduler worker", client.failure_reason)
                                 self.assertEqual(response.status_code, 503)
-                                self.assertIn("cgroup", client.failure_reason)
-                                self.assertEqual(
-                                    json.loads(response.body), {"status": "unhealthy"}
-                                )
+                                self.assertIn(b"Scheduler worker", response.body)
+                                self.assertIn(b"cgroup", response.body)
                     finally:
                         if worker.poll() is None:
                             worker.terminate()
@@ -203,7 +200,6 @@ class TestHealthWarmupGate(unittest.IsolatedAsyncioTestCase, CustomTestCase):
             port = occupied.bind_to_random_port("tcp://127.0.0.1")
             args = SimpleNamespace(
                 enable_metrics=False,
-                media_gateway_key_file=None,
                 api_key=None,
                 admin_api_key=None,
                 warmup_mode="off",
@@ -243,7 +239,6 @@ class TestHealthWarmupGate(unittest.IsolatedAsyncioTestCase, CustomTestCase):
         client = AsyncSchedulerClient()
         args = SimpleNamespace(
             enable_metrics=False,
-            media_gateway_key_file=None,
             api_key=None,
             admin_api_key=None,
             pipeline_config=mock.Mock(
@@ -279,7 +274,6 @@ class TestHealthWarmupGate(unittest.IsolatedAsyncioTestCase, CustomTestCase):
         client = AsyncSchedulerClient()
         args = SimpleNamespace(
             enable_metrics=False,
-            media_gateway_key_file=None,
             api_key=None,
             admin_api_key=None,
             pipeline_config=mock.Mock(
@@ -304,10 +298,7 @@ class TestHealthWarmupGate(unittest.IsolatedAsyncioTestCase, CustomTestCase):
 
                 resp = await asyncio.wait_for(req_task, timeout=5)
                 self.assertEqual(resp.status_code, 503)
-                self.assertIn("Scheduler worker", client.failure_reason)
-                self.assertEqual(
-                    resp.json(), {"error": "Inference backend unavailable"}
-                )
+                self.assertIn("Scheduler worker", resp.json()["error"])
 
     async def test_liveness_returns_200_before_warmup(self):
         self.assertEqual(await liveness(), {"status": "ok"})

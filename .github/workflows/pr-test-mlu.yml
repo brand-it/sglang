@@ -42,14 +42,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - suite: extra-test-1-mlu
-            label: mlu-1card
-          - suite: extra-test-2-mlu
-            label: mlu-2card
+        suite:
+          - extra-test-1-mlu
+          - extra-test-2-mlu
     runs-on:
-      group: mlu-ci-runners
-      labels: ${{ matrix.label }}
+      group: mlu-ci
+      labels: mlu-pr
     timeout-minutes: 120
     steps:
       # Fetch the helper from the trusted workflow commit, never the PR/test ref.

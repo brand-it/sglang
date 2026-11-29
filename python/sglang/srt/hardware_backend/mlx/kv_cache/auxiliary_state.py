@@ -247,14 +247,14 @@ class MlxAuxiliaryStateReqToTokenPool(ReqToTokenPool):
         self,
         *,
         size: int,
-        row_width: int,
+        max_context_len: int,
         device: str,
         enable_memory_saver: bool,
         auxiliary_state_size: int,
     ):
         super().__init__(
             size=size,
-            row_width=row_width,
+            max_context_len=max_context_len,
             device=device,
             enable_memory_saver=enable_memory_saver,
         )

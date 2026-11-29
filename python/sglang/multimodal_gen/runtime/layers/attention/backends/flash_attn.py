@@ -360,10 +360,6 @@ class FlashAttentionBackend(AttentionBackend):
         return FlashAttentionMetadataBuilder
 
 
-def _skip_softmax_off() -> tuple[bool, None]:
-    return False, None
-
-
 class FlashAttentionImpl(AttentionImpl):
     def __init__(
         self,
@@ -385,18 +381,10 @@ class FlashAttentionImpl(AttentionImpl):
         self.packed_trailing_padding = extra_impl_args.get(
             "packed_trailing_padding", False
         )
-        if is_cross_attention:
-            # Cross-attention never takes Skip Softmax, so it never reads the request.
-            self._request_skip_softmax_threshold = _skip_softmax_off
-
-        # Per-head sink logits (an extra always-attended column in the softmax
-        # denominator) and a local attention window, both off by default.
-        self.sinks = extra_impl_args.get("sinks")
-        self.window_size = extra_impl_args.get("window_size", (-1, -1))
 
     def _request_skip_softmax_threshold(self) -> tuple[bool, float | None]:
         params = get_request_skip_softmax_params()
-        if params is None:
+        if params is None or self.is_cross_attention:
             return False, None
         current_step = get_forward_context().current_timestep
         if not isinstance(current_step, Integral):
@@ -419,7 +407,6 @@ class FlashAttentionImpl(AttentionImpl):
     ):
         use_trtllm, skip_threshold = self._request_skip_softmax_threshold()
         if use_trtllm:
-            assert self.sinks is None, "run_skip_softmax does not support sinks"
             if return_softmax_lse:
                 raise NotImplementedError(
                     "Skip Softmax does not support the LSE output required by "
@@ -476,8 +463,6 @@ class FlashAttentionImpl(AttentionImpl):
                 max_seqlen_k=max_seqlen_k,
                 softmax_scale=self.softmax_scale,
                 causal=self.causal,
-                window_size=tuple(self.window_size),
-                sinks=self.sinks,
                 return_softmax_lse=return_softmax_lse,
                 ver=fa_ver,
             )
@@ -495,8 +480,6 @@ class FlashAttentionImpl(AttentionImpl):
                     max_seqlen_k=max_seqlen_k,
                     softmax_scale=self.softmax_scale,
                     causal=self.causal,
-                    window_size=list(self.window_size),
-                    sinks=self.sinks,
                     return_softmax_lse=True,
                     ver=fa_ver,
                 )
@@ -511,8 +494,6 @@ class FlashAttentionImpl(AttentionImpl):
                 max_seqlen_k=max_seqlen_k,
                 softmax_scale=self.softmax_scale,
                 causal=self.causal,
-                window_size=list(self.window_size),
-                sinks=self.sinks,
                 return_softmax_lse=False,
                 ver=fa_ver,
             )
@@ -538,11 +519,6 @@ class FlashAttentionImpl(AttentionImpl):
             max_seqlen_k = attn_metadata.max_seqlen_k or key.shape[1]
         else:
             max_seqlen_q, max_seqlen_k = query.shape[1], key.shape[1]
-        # self.sinks is impl-wide shape; Ulysses hands a head-shard here and
-        # there is no call-site slice, so pass-through would read wrong.
-        assert self.sinks is None, (
-            "forward_into does not support per-head sinks; pass sinks=None to this impl"
-        )
         flash_attn_varlen_func(
             q=query,
             k=key,
@@ -553,7 +529,7 @@ class FlashAttentionImpl(AttentionImpl):
             max_seqlen_k=max_seqlen_k,
             softmax_scale=self.softmax_scale,
             causal=self.causal,
-            window_size=tuple(self.window_size),
+            window_size=(-1, -1),
             ver=fa_ver,
             out=out,
         )
@@ -571,7 +547,6 @@ class FlashAttentionImpl(AttentionImpl):
     ) -> torch.Tensor:
         use_trtllm, skip_threshold = self._request_skip_softmax_threshold()
         if use_trtllm:
-            assert self.sinks is None, "run_skip_softmax does not support sinks"
             bounds = cu_seqlens_host
             used = (
                 trailing_padding_used_len(
@@ -653,8 +628,6 @@ class FlashAttentionImpl(AttentionImpl):
                 max_seqlen_k=used,
                 softmax_scale=self.softmax_scale,
                 causal=self.causal,
-                window_size=tuple(self.window_size),
-                sinks=self.sinks,
                 ver=fa_ver,
                 out=output[None, :used],
             )
@@ -674,8 +647,6 @@ class FlashAttentionImpl(AttentionImpl):
             max_seqlen_k=max_seqlen,
             softmax_scale=self.softmax_scale,
             causal=self.causal,
-            window_size=tuple(self.window_size),
-            sinks=self.sinks,
             ver=fa_ver,
         )
         return output[0] if isinstance(output, tuple) else output
@@ -687,11 +658,6 @@ class FlashAttentionImpl(AttentionImpl):
         value: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Run one non-causal FlashAttention ring chunk with LSE output."""
-        # Ring applies each chunk's softmax independently; a sink or local window
-        # would fire once per chunk and be counted ring_ws times total.
-        assert self.sinks is None and tuple(self.window_size) == (-1, -1), (
-            "ring attention does not support sinks or a local window"
-        )
         result = flash_attn_varlen_func(
             query,
             key,

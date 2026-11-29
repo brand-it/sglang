@@ -14,9 +14,9 @@ from sglang.srt.hardware_backend.npu.attention.mla_cache import (
     build_mla_prefix_token_indices,
     gather_mla_cache_tokens,
 )
-from sglang.test.ci.ci_register import register_npu_ci
+from sglang.test.ci.ci_register import register_cpu_ci
 
-register_npu_ci(est_time=5, suite="extra-a-test-npu")
+register_cpu_ci(est_time=5, suite="base-a-test-cpu")
 
 DEVICES = ["cpu"]
 if os.environ.get("SGLANG_TEST_NPU") == "1":
