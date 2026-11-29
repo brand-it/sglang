@@ -295,7 +295,7 @@ class QwenSparseAttnBackend(AttentionBackend):
             )
             return max(1, int(sequence_lengths.max()))
         spec_info = forward_batch.spec_info
-        draft_window = int(spec_info.draft_token_num) if spec_info is not None else 0
+        draft_window = int(spec_info.num_tokens_per_req) if spec_info is not None else 0
         return max(1, int(seq_lens_cpu.max()) + draft_window)
 
     @staticmethod
@@ -373,7 +373,7 @@ class QwenSparseAttnBackend(AttentionBackend):
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         base_lengths = cls._as_cpu_int_tensor(seq_lens_cpu, bs)
         if forward_mode.is_target_verify():
-            extend_len = int(spec_info.draft_token_num)
+            extend_len = int(spec_info.num_tokens_per_req)
             extend_lengths = torch.full((bs,), extend_len, dtype=torch.int32)
         else:
             extend_lengths_cpu = getattr(spec_info, "extend_seq_lens_cpu", None)
@@ -1131,7 +1131,7 @@ class QwenSparseAttnBackend(AttentionBackend):
             if forward_mode.is_target_verify():
                 mode = 1
                 extend_lens = None
-                extend_len = int(spec_info.draft_token_num)
+                extend_len = int(spec_info.num_tokens_per_req)
             else:
                 mode = 2
                 extend_len = 0

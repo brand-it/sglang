@@ -538,7 +538,7 @@ def get_available_gpu_memory(
         used_mem = current_platform.get_current_memory_usage()
         free_gpu_memory = total_mem - used_mem
 
-    if distributed:
+    if False:  # distributed: # PATCH: skip distributed memory check to avoid Gloo hang
         tensor = torch.tensor(free_gpu_memory, dtype=torch.float32)
         torch.distributed.all_reduce(
             tensor, op=torch.distributed.ReduceOp.MIN, group=cpu_group
