@@ -158,6 +158,12 @@ class MiMoDetector(BaseFormatDetector):
         self.param_regex = re.compile(
             r"<parameter=([^>]+)>(.*?)</parameter>", re.DOTALL
         )
+        # JSON-form fallback: model sometimes emits tool calls as raw JSON
+        # instead of the XML form.
+        self.json_tool_call_regex = re.compile(
+            r'\{\s*"name"\s*:\s*"[^\"]+"\s*,\s*"(?:arguments|parameters)"\s*:\s*\{.*?\}\s*\}',
+            re.DOTALL,
+        )
 
     def has_tool_call(self, text: str) -> bool:
         return self.bot_token in text
@@ -192,6 +198,14 @@ class MiMoDetector(BaseFormatDetector):
                 calls.extend(self.parse_base_json(parsed, tools))
 
             last_end = match.end()
+
+        # JSON-form fallback: model sometimes emits raw JSON tool calls
+        # instead of the XML form.
+        if not calls and idx == -1:
+            for jmatch in self.json_tool_call_regex.finditer(text):
+                parsed = self._parse_json_tool_call(jmatch.group(0), tools)
+                if parsed:
+                    calls.extend(self.parse_base_json(parsed, tools))
 
         return StreamingParseResult(normal_text=normal_text, calls=calls)
 
@@ -276,6 +290,30 @@ class MiMoDetector(BaseFormatDetector):
             )
 
         return {"name": func_name, "parameters": params}
+
+    def _parse_json_tool_call(
+        self, json_block: str, tools: List[Tool]
+    ) -> Dict[str, Any]:
+        """Parse a raw JSON tool-call block: {name: ..., arguments: {...}}."""
+        try:
+            obj = json.loads(json_block)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            return None
+        if not isinstance(obj, dict):
+            return None
+        name = obj.get("name")
+        if not name or not isinstance(name, str):
+            return None
+        raw_args = obj.get("arguments") or obj.get("parameters") or {}
+        if not isinstance(raw_args, dict):
+            return None
+        params = {}
+        for k, v in raw_args.items():
+            if isinstance(v, str):
+                params[k] = _convert_param_value(v, k, name, tools)
+            else:
+                params[k] = v
+        return {"name": name, "parameters": params}
 
     def supports_structural_tag(self) -> bool:
         return False
