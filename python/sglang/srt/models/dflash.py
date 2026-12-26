@@ -1164,7 +1164,7 @@ class DFlashDraftModel(nn.Module):
     # `project_target_hidden` gathers a TP-split `fc` (SGLANG_OPT_DFLASH_TP_AUX_FC).
     supports_fc_tp_split = True
 
-    def __init__(self, config, quant_config=None, prefix: str = "") -> None:
+    def __init__(self, config, quant_config=None, prefix: str = "", draft_model_idx: Optional[int] = None) -> None:
         super().__init__()
         self.config = config
 

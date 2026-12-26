@@ -165,6 +165,12 @@ class MiMoDetector(BaseFormatDetector):
             re.DOTALL,
         )
 
+    @classmethod
+    def parses_without_tools(cls) -> bool:
+        """MiMo emits tool-call markup even when no tools are declared,
+        so parse it to keep calls out of the content field."""
+        return True
+
     def has_tool_call(self, text: str) -> bool:
         return self.bot_token in text
 
