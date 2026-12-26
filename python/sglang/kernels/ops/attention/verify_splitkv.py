@@ -39,6 +39,8 @@ import triton.language as tl
 from sglang.srt.utils import is_hip
 
 _MIN_BLOCK_KV = 32
+# Widest head served when the key and value head dims differ.
+_MAX_UNEQUAL_HEAD_DIM = 256
 
 # AMD/CDNA-only Triton launch hints (waves_per_eu, matrix_instr_nonkdim); NVIDIA's
 # Triton rejects these kwargs, so only pass them on ROCm. The kernel itself is
@@ -713,11 +715,14 @@ def can_handle(
         return False
     if v_extend.shape[2] != v_buffer.shape[2]:
         return False
-    # MLA (head_dim != v_head_dim, e.g. DeepSeek 576 vs 512) uses a shared
-    # latent KV cache and an absorbed-attention layout the split-KV verify
-    # kernel is not built for; it GPU-faults on that shape. Fall back to
-    # extend_attention_fwd, which handles MLA correctly.
-    if q_extend.shape[2] != v_extend.shape[2]:
+    # MHA/GQA models may use a value width of their own (MiMo-V2: 192 vs 128).
+    # Absorbed MLA also has unequal widths (DeepSeek: 576 vs 512), but the
+    # kernel GPU-faults on that layout: the backend keeps MLA off this path, and
+    # unequal widths above the tested tile width fall back here as well.
+    if (
+        q_extend.shape[2] != v_extend.shape[2]
+        and max(q_extend.shape[2], v_extend.shape[2]) > _MAX_UNEQUAL_HEAD_DIM
+    ):
         return False
     # NOTE: must NOT read any tensor *values* here (no .item()/.cpu()): the
     # target-verify step runs inside a captured CUDA/HIP graph, where a

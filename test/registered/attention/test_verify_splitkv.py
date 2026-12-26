@@ -110,6 +110,7 @@ class TestVerifySplitKV(CustomTestCase):
         sinks=None,
         kv_buffer_dtype=None,
         poisoned_n_splits=None,
+        needles=False,
     ):
         device = "cuda"
         q, k, v, kb, vb, qo, kvp, kvi, mle = _build_verify_inputs(
@@ -123,6 +124,14 @@ class TestVerifySplitKV(CustomTestCase):
             device,
             kv_buffer_dtype=kv_buffer_dtype,
         )
+        if needles:
+            # Point every query at one prefix key. Over a long random prefix the
+            # output would otherwise average out to less than ATOL.
+            kv_heads = torch.arange(h_q, device=device) // (h_q // h_kv)
+            for i in range(q.shape[0]):
+                b = i // l_ext
+                pos = torch.randint(prefix_lens[b], (h_q,), device=device) + kvp[b]
+                q[i] = 2.0 * kb[pos, kv_heads].to(dtype)
         sm_scale = 1.0 / (head_dim**0.5)
 
         # Reference: extend_attention_fwd, pure causal (custom_mask=None) -- the
@@ -278,6 +287,52 @@ class TestVerifySplitKV(CustomTestCase):
         """A sequence with no prefix keys attends to its draft keys only."""
         self._run_parity([0, 700])
 
+    def test_numerics_unequal_head_dims(self):
+        # MiMo-V2 full-attention layers: 192-wide keys, 128-wide values, 64/4
+        # heads at TP1 and 32/2 at TP2, 8 DFLASH tokens per sequence.
+        for h_q, h_kv in ((64, 4), (32, 2)):
+            for prefix_lens in ([1000], [0, 700, 5000], [300] * 16):
+                for kv_buffer_dtype in (None, torch.float8_e4m3fn):
+                    with self.subTest(
+                        h_q=h_q,
+                        prefix_lens=prefix_lens,
+                        kv_buffer_dtype=kv_buffer_dtype,
+                    ):
+                        self._run_parity(
+                            prefix_lens,
+                            l_ext=8,
+                            h_q=h_q,
+                            h_kv=h_kv,
+                            head_dim=192,
+                            v_head_dim=128,
+                            k_scale=0.5,
+                            v_scale=0.25,
+                            kv_buffer_dtype=kv_buffer_dtype,
+                        )
+
+    def test_numerics_unequal_head_dims_long_prefix(self):
+        self._run_parity(
+            [60000, 112000],
+            l_ext=8,
+            h_q=32,
+            h_kv=2,
+            head_dim=192,
+            v_head_dim=128,
+            kv_buffer_dtype=torch.float8_e4m3fn,
+            needles=True,
+        )
+
+    def test_unequal_head_dims_poisoned_scratch(self):
+        self._run_parity(
+            [4, 700],
+            l_ext=8,
+            h_q=32,
+            h_kv=2,
+            head_dim=192,
+            v_head_dim=128,
+            poisoned_n_splits=16,
+        )
+
     # --- fallback: can_handle() must reject what the kernel can't serve --------
     # (topk>1 is gated off in the backend, not here -- can_handle never inspects
     #  the tree custom_mask; see verify_splitkv.can_handle docstring.)
@@ -333,10 +388,9 @@ class TestVerifySplitKV(CustomTestCase):
         )
 
     def test_fallback_mla_head_dim_mismatch(self):
-        # MLA (DeepSeek) has head_dim != v_head_dim (576 vs 512): the shared
-        # latent KV / absorbed layout is not something the split-KV verify
-        # kernel is built for -- it GPU-faults on that shape. can_handle() must
-        # reject it so the backend falls back to extend_attention_fwd.
+        # Absorbed MLA (DeepSeek, 576 vs 512) GPU-faults on the split-KV verify
+        # kernel. The backend gates MLA off; can_handle() also rejects unequal
+        # widths this large, so they fall back to extend_attention_fwd.
         q, k, v, kb, vb, qo, kvp, kvi, mle = _build_verify_inputs(
             [512, 512], 4, 16, 1, 576, 512, torch.bfloat16, "cuda"
         )
