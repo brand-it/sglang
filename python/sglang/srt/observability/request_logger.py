@@ -19,7 +19,7 @@ import logging
 from array import array
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, Union
 
-from sglang.srt.constants import ROUTING_KEY_HEADER
+from sglang.srt.constants import ROUTING_KEY_HEADER, is_health_check_request
 from sglang.srt.environ import envs
 from sglang.srt.multimodal.media_io import ImageData, VideoData
 from sglang.srt.runtime_context import get_context, get_exec
@@ -296,6 +296,8 @@ class RequestLogger:
         prefix_hashes: Optional[str],
     ) -> None:
         """Log a request's prefix-cache use; independent of --log-requests."""
+        if is_health_check_request(rid):
+            return
         if prompt_tokens is None:
             counts = "prompt=- cached=- new=-"
         else:

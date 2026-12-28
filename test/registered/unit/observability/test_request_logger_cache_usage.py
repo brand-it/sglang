@@ -26,7 +26,7 @@ class TestRequestLoggerCacheUsage(CustomTestCase):
         target = mock.Mock()
         logger.targets = [target]
         logger.log_cache_usage(*args)
-        return target.info.call_args.args[0]
+        return target.info.call_args.args[0] if target.info.called else ""
 
     def test_line_has_counts_and_no_prompt_text(self):
         hashes = prompt_prefix_hashes("private prompt", [1, 2, 3])
@@ -39,6 +39,9 @@ class TestRequestLoggerCacheUsage(CustomTestCase):
     def test_queued_abort_has_unknown_counts(self):
         line = self._line("r1", None, None, {"type": "abort"}, None)
         self.assertIn("prompt=- cached=- new=- finish=abort", line)
+
+    def test_health_checks_are_not_logged(self):
+        self.assertEqual(self._line("HEALTH_CHECK_1", 6, 0, {"type": "stop"}, None), "")
 
     def test_hashes_show_how_deep_two_prompts_agree(self):
         text = "s" * 2048
