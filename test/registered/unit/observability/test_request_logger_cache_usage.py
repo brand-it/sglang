@@ -4,6 +4,7 @@ hashes, without any prompt text and without needing --log-requests."""
 import unittest
 from unittest import mock
 
+from sglang.srt.entrypoints.openai.usage_processor import build_llama_timings
 from sglang.srt.observability.request_logger import (
     RequestLogger,
     prompt_prefix_hashes,
@@ -47,6 +48,22 @@ class TestRequestLoggerCacheUsage(CustomTestCase):
         self.assertEqual(a[1], b[1])
         self.assertNotEqual(a[2], b[2])
         self.assertTrue(prompt_prefix_hashes(text, [1]).endswith("_tokens=-"))
+
+    def test_llama_timings_prompt_n_excludes_cached_tokens(self):
+        """llama.cpp readers compute the prompt as prompt_n + cache_n."""
+        timings = build_llama_timings(
+            {
+                "e2e_latency": 3.0,
+                "prefill_latency": 1.0,
+                "decode_latency": 2.0,
+                "prompt_tokens": 101263,
+                "cached_tokens": 100800,
+                "completion_tokens": 10,
+            }
+        )
+        self.assertEqual(timings["cache_n"], 100800)
+        self.assertEqual(timings["prompt_n"], 463)
+        self.assertAlmostEqual(timings["prompt_per_second"], 463.0)
 
 
 if __name__ == "__main__":
