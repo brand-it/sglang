@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import logging
+from array import array
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, Union
 
 from sglang.srt.constants import ROUTING_KEY_HEADER
@@ -47,6 +49,35 @@ _OPENAI_PART_MODALITIES = {
     "audio_url": "audio",
     "input_audio": "audio",
 }
+
+
+# Characters, then token depths, at which prompts are hashed for comparison.
+_PREFIX_HASH_CHARS = 2048
+_PREFIX_HASH_TOKENS = (8192, 32768)
+
+
+def prompt_prefix_hashes(
+    text: Optional[str], input_ids: Any = None, tokenizer: Any = None
+) -> str:
+    """Short hashes of a prompt's prefix. Two requests with an equal hash share
+    that prefix; no prompt text is kept. A depth the prompt does not reach is "-"."""
+
+    def digest(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()[:12]
+
+    ids = input_ids if input_ids is not None else []
+    if not isinstance(text, str):
+        text = None
+        if tokenizer is not None and len(ids):
+            text = tokenizer.decode(list(ids[:_PREFIX_HASH_CHARS]))
+    head = digest(text[:_PREFIX_HASH_CHARS].encode("utf-8", "replace")) if text else "-"
+    parts = [f"prefix_2k_chars={head}"]
+    for depth in _PREFIX_HASH_TOKENS:
+        value = (
+            digest(array("q", ids[:depth]).tobytes()) if len(ids) >= depth else "-"
+        )
+        parts.append(f"prefix_{depth // 1024}k_tokens={value}")
+    return " ".join(parts)
 
 
 def _media_payload_len(item: Any) -> int:
@@ -255,6 +286,27 @@ class RequestLogger:
             self._log(
                 f"Receive OpenAI: obj={_dataclass_to_string_truncated(obj_to_log, max_length)}{multimodal_str}{headers_str}"
             )
+
+    def log_cache_usage(
+        self,
+        rid: str,
+        prompt_tokens: Optional[int],
+        cached_tokens: Optional[int],
+        finish_reason: Any,
+        prefix_hashes: Optional[str],
+    ) -> None:
+        """Log a request's prefix-cache use; independent of --log-requests."""
+        if prompt_tokens is None:
+            counts = "prompt=- cached=- new=-"
+        else:
+            cached = cached_tokens or 0
+            counts = (
+                f"prompt={prompt_tokens} cached={cached} new={prompt_tokens - cached}"
+            )
+        finish = finish_reason.get("type") if isinstance(finish_reason, dict) else "-"
+        self._log(
+            f"CacheUsage: rid={rid} {counts} finish={finish} {prefix_hashes or '-'}"
+        )
 
     def log_finished_request(
         self,

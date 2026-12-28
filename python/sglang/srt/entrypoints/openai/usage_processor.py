@@ -19,6 +19,7 @@ def build_llama_timings(meta_info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
       prompt_per_second    = (prompt_n - cache_n) / prefill
       predicted_per_second = completion_n / decode
       cache_n              = cached prompt tokens
+      prompt_n             = prompt tokens processed, excluding cache_n
     Prefers the scheduler engine-side prefill_latency and decode_latency
     (both measured on the scheduler host, so they exclude API-queue wait
     and tokenization; stable under load, accurate for streaming and
@@ -57,7 +58,7 @@ def build_llama_timings(meta_info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         pred_rate = completion_n / decode
     return {
         "cache_n": cache_n,
-        "prompt_n": prompt_n,
+        "prompt_n": max(0, prompt_n - cache_n),
         "prompt_ms": prefill * 1000.0,
         "prompt_per_second": prompt_rate,
         "predicted_n": completion_n,

@@ -178,7 +178,10 @@ from sglang.srt.observability.request_dump import (
     save_request_dump,
     write_crash_dump,
 )
-from sglang.srt.observability.request_logger import RequestLogger
+from sglang.srt.observability.request_logger import (
+    RequestLogger,
+    prompt_prefix_hashes,
+)
 from sglang.srt.observability.request_metrics_exporter import (
     RequestMetricsExporterManager,
 )
@@ -296,6 +299,8 @@ class ReqState:
     abort_sent: bool = False
     # obj.input_ids was dropped after dispatch, so the request cannot be dumped.
     prompt_released: bool = False
+    # Set at tokenization when SGLANG_LOG_CACHE_USAGE is on.
+    prefix_hashes: Optional[str] = None
     # Held at generate_request's pause gate; an abort_all leaves it to run
     # after the pause.
     waiting_at_pause_gate: bool = False
@@ -1960,8 +1965,13 @@ class TokenizerManager(TokenizerControlMixin, TokenizerManagerScoreMixin):
                 decision_layout=obj.decision_layout,
             )
 
-        tokenized_obj.time_stats = self.rid_to_state[obj.rid].time_stats
-        self.rid_to_state[obj.rid].time_stats.set_tokenize_finish_time()
+        state = self.rid_to_state[obj.rid]
+        tokenized_obj.time_stats = state.time_stats
+        state.time_stats.set_tokenize_finish_time()
+        if envs.SGLANG_LOG_CACHE_USAGE.get():
+            state.prefix_hashes = prompt_prefix_hashes(
+                input_text, input_ids_arr, self.tokenizer
+            )
 
         return tokenized_obj
 
@@ -3233,6 +3243,15 @@ class TokenizerManager(TokenizerControlMixin, TokenizerManagerScoreMixin):
                         )
                     )
 
+                if envs.SGLANG_LOG_CACHE_USAGE.get():
+                    self.request_logger.log_cache_usage(
+                        rid,
+                        request_stats.prompt_tokens,
+                        request_stats.cached_tokens,
+                        recv_obj.finished_reasons[i],
+                        state.prefix_hashes,
+                    )
+
                 del self.rid_to_state[rid]
 
                 self._release_lora_once(state)
@@ -4082,6 +4101,11 @@ class TokenizerManager(TokenizerControlMixin, TokenizerManagerScoreMixin):
         }
         if state.prompt_token_ids is not None:
             out["prompt_token_ids"] = state.prompt_token_ids
+        if envs.SGLANG_LOG_CACHE_USAGE.get():
+            # The scheduler's abort echo carries no token counts.
+            self.request_logger.log_cache_usage(
+                recv_obj.rid, None, None, finish_reason, state.prefix_hashes
+            )
         del self.rid_to_state[recv_obj.rid]
 
         self._release_lora_once(state)

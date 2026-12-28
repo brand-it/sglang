@@ -1,6 +1,9 @@
 import unittest
 
-from sglang.srt.entrypoints.openai.usage_processor import UsageProcessor
+from sglang.srt.entrypoints.openai.usage_processor import (
+    UsageProcessor,
+    build_llama_timings,
+)
 from sglang.test.ci.ci_register import register_cpu_ci
 from sglang.test.test_utils import CustomTestCase
 
@@ -39,6 +42,23 @@ class TestUsageProcessor(CustomTestCase):
                         self.assertEqual(details.cached_tokens, cached_tokens)
                     else:
                         self.assertIsNone(details)
+
+    def test_llama_timings_prompt_n_excludes_cached_tokens(self):
+        """llama.cpp readers compute the prompt as prompt_n + cache_n."""
+        timings = build_llama_timings(
+            {
+                "e2e_latency": 3.0,
+                "prefill_latency": 1.0,
+                "decode_latency": 2.0,
+                "prompt_tokens": 101263,
+                "cached_tokens": 100800,
+                "completion_tokens": 10,
+            }
+        )
+        self.assertEqual(timings["cache_n"], 100800)
+        self.assertEqual(timings["prompt_n"], 463)
+        self.assertEqual(timings["prompt_n"] + timings["cache_n"], 101263)
+        self.assertAlmostEqual(timings["prompt_per_second"], 463.0)
 
 
 if __name__ == "__main__":
